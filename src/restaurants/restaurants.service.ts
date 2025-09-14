@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Restaurant } from './restaurant.entity';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { Review } from './review.entity';
@@ -9,6 +9,7 @@ import { Review } from './review.entity';
 @Injectable()
 export class RestaurantsService {
   constructor(
+    private dataSource: DataSource,
     @InjectRepository(Restaurant)
     private restaurantsRepository: Repository<Restaurant>,
 
@@ -103,5 +104,60 @@ export class RestaurantsService {
     }
     await this.reviewsRepository.remove(review);
     return { message: 'Deleted' };
+  }
+
+  // Transaction
+  async addReviewwithTransaction(
+    restaurantId: number,
+    reviewData: Partial<Review>,
+    userId: number,
+  ) {
+    // 1] Start Transaction
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      // get resturant ely hakhosh f 3amlyt el transaction
+      const restaurant = await queryRunner.manager.findOne(Restaurant, {
+        where: { id: restaurantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!restaurant) {
+        throw new NotFoundException('Not Found Resturant');
+      }
+      // create new Review for Transaction
+      const newReview = queryRunner.manager.create(Review, {
+        ...reviewData,
+        restaurant,
+        userId,
+      });
+      await queryRunner.manager.save(newReview);
+
+      // Get All Average Reviews
+      const allReviews = await queryRunner.manager.find(Review, {
+        where: { restaurant: { id: restaurantId } },
+      });
+      const totalRating = allReviews.reduce(
+        (sum, review) => sum + review.rating,
+        0,
+      );
+      restaurant.averageRating = totalRating / allReviews.length;
+
+      // update data of resturant
+      await queryRunner.manager.save(restaurant);
+
+      // b kda el transaction nag7 f ne3mlo commit
+      await queryRunner.commitTransaction();
+
+      return newReview;
+    } catch (error) {
+      // in case Error (rollback)
+      await queryRunner.rollbackTransaction();
+      throw error;
+      // ne2fl el transaction
+    } finally {
+      await queryRunner.release();
+    }
   }
 }

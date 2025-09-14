@@ -33,7 +33,7 @@ export class RestaurantsController {
        throw new UnauthorizedException('User not found in request');
      }
     const userId = req.user.sub
-    return this.restaurantsService.addReview(+id, createReviewDto,userId);
+    return this.restaurantsService.addReviewwithTransaction(+id, createReviewDto,userId);
   }
 
   @Get(':id/reviews')

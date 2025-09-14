@@ -19,6 +19,9 @@ export class Restaurant {
   @Column({ default: false })
   isVeganFriendly: boolean;
 
+  @Column({ type: 'decimal', precision: 3, scale: 2, default: 0 })
+  averageRating:number
+
   @OneToMany(() => Review, (review) => review.restaurant)
   reviews: Review[];
 }
