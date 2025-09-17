@@ -1,14 +1,20 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { Restaurant } from './restaurant.entity';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { Review } from './review.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import type { Cache } from 'cache-manager';
+import { ReviewsGateway } from './reviews.gateway';
+import { filter } from 'rxjs';
 
 @Injectable()
 export class RestaurantsService {
   constructor(
+    private reviewsGateway: ReviewsGateway,
+    @Inject(CACHE_MANAGER) private cacheManager: Cache,
     private dataSource: DataSource,
     @InjectRepository(Restaurant)
     private restaurantsRepository: Repository<Restaurant>,
@@ -22,11 +28,29 @@ export class RestaurantsService {
     const newRestaurant =
       this.restaurantsRepository.create(createRestaurantDto);
     // save data in db
-    return await this.restaurantsRepository.save(newRestaurant);
+    const savedRestaurant =
+      await this.restaurantsRepository.save(newRestaurant);
+
+    // update to CACHE
+    await this.cacheManager.del('all_restaurants');
+
+    return savedRestaurant;
   }
 
   async findAll(): Promise<Restaurant[]> {
-    return await this.restaurantsRepository.find({ relations: ['reviews'] }); // relations nafs fekrt el populate
+    // 1] bent2kd el awel sawa2 feeh data f el cache wla la
+    const cacheRestaurants =
+      await this.cacheManager.get<Restaurant[]>('all_restaurants');
+    if (cacheRestaurants) {
+      return cacheRestaurants;
+    }
+    // lw mafessh f el cache negebha mn el db
+    const restaurants = await this.restaurantsRepository.find({
+      relations: ['reviews'],
+    }); // relations nafs fekrt el populate
+    // no7ot el db ely gebnaha mn el db f el cache
+    await this.cacheManager.set('all_restaurants', restaurants);
+    return restaurants;
   }
 
   async findOne(id: number): Promise<Restaurant> {
@@ -150,6 +174,9 @@ export class RestaurantsService {
       // b kda el transaction nag7 f ne3mlo commit
       await queryRunner.commitTransaction();
 
+      // Enable socket here after Transaction
+      this.reviewsGateway.notifyNewReview(restaurantId.toString(), newReview);
+
       return newReview;
     } catch (error) {
       // in case Error (rollback)
@@ -159,5 +186,41 @@ export class RestaurantsService {
     } finally {
       await queryRunner.release();
     }
+  }
+  // To Search Restaurants about Query Builder
+  async searchRestaurants(filters: {
+    cuisine?: string;
+    minRating?: number;
+    isVeganFriendly?: boolean;
+    location?: string;
+  }): Promise<Restaurant[]> {
+    // Build Dynamic Query
+    const query = this.restaurantsRepository
+      .createQueryBuilder('restaurant')
+      .leftJoinAndSelect('restaurant.reviews', 'review');
+    // handed el filters (parameters) 3ala el req ely gy
+    if (filters.cuisine) {
+      query.andWhere('restaurant.cuisuneType LIKE : cuisine', {
+        cuisine: `%${filters.cuisine}%`,
+      });
+    }
+    if (filters.minRating) {
+      query.andHaving(`AVG(review.rating)>= : minRating`, {
+        minRating: filters.minRating,
+      });
+    }
+
+    if (filters.isVeganFriendly !== undefined) {
+      query.andWhere('restaurant.isVeganFriendly = :isVeganFriendly', {
+        isVeganFriendly: filters.isVeganFriendly,
+      });
+    }
+
+    if (filters.location) {
+      query.andWhere('restaurant.address LIKE : Location', {
+        location: `%${filters.location}%`,
+      });
+    }
+    return await query.getMany();
   }
 }

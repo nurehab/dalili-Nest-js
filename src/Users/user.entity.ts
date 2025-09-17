@@ -13,4 +13,6 @@ export class UserEntity {
   @Column()
   @Exclude()
   password: string;
+  @Column({ default: 'user' }) 
+  role: string;
 }

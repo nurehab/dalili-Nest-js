@@ -21,6 +21,16 @@
     "noImplicitAny": false,
     "strictBindCallApply": false,
     "typeRoots": ["./node_modules/@types", "./src/types"],
-    "noFallthroughCasesInSwitch": false
+    "noFallthroughCasesInSwitch": false,
+    "plugins": [
+      {
+        "name": "@nestjs/swagger",
+        "options": {
+          "dtoFileNameSuffix": [".dto.ts", ".entity.ts"],
+          "classValidatorShim": true,
+          "introspectComments": true
+        }
+      }
+    ]
   }
 }
